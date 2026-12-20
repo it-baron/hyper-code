@@ -130,20 +130,77 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     if (event.target?.closest?.('button, input, select, textarea')) return false;
     return !!resolvePartial(link.getAttribute('href'));
   };
-  const go = href => {
+  let navSeq = 0;
+  let navAbort = null;
+  let pendingNav = null;
+  const clearPending = () => {
+    document.querySelectorAll('[data-nav-pending]').forEach(el => {
+      el.removeAttribute('data-nav-pending');
+      el.removeAttribute('aria-busy');
+    });
+  };
+  const markDockCurrent = (href, trigger) => {
+    const panel = document.getElementById('dock-panel');
+    if (!panel) return;
+    const target = trigger && panel.contains(trigger)
+      ? trigger
+      : Array.from(panel.querySelectorAll('a[data-nav-row][href]')).find(a => a.getAttribute('href') === href) || null;
+    panel.querySelectorAll('a[data-nav-row][aria-current]').forEach(el => {
+      if (el !== target) el.removeAttribute('aria-current');
+    });
+    if (target) target.setAttribute('aria-current', 'page');
+  };
+  const go = (href, trigger) => {
     const target = resolvePartial(href);
     if (!target) { location.href = href; return; }
     if (window.__navIsOpen?.()) window.__navClose?.();
+    navAbort?.abort();
+    const ac = new AbortController();
+    navAbort = ac;
+    clearPending();
+    const seq = ++navSeq;
+    const reqPath = target.pathname + target.search;
+    if (trigger) {
+      trigger.setAttribute('data-nav-pending', 'true');
+      trigger.setAttribute('aria-busy', 'true');
+    }
+    markDockCurrent(reqPath, trigger);
+    pendingNav = { seq, ac };
     // push through htmx, not a bare pushState: htmx restores Back/Forward only for entries it marked
     // ({ htmx: true }); a bare pushState entry changed the address on Back but left the old page in #main.
-    const reqPath = target.pathname + target.search;
     const cur = new URL(baseHref());
     const same = target.pathname === cur.pathname && target.search === cur.search && target.hash === cur.hash;
     const push = same ? 'false' : (target.hash ? reqPath + target.hash : 'true');
     Promise.resolve(window.htmx.ajax('GET', reqPath, { target: '#main', swap: 'innerHTML', push }))
-      .catch(() => { location.href = href; });
+      .catch(() => { if (seq === navSeq) location.href = href; })
+      .finally(() => {
+        if (pendingNav?.seq === seq) pendingNav = null;
+        if (navAbort === ac) navAbort = null;
+        if (seq === navSeq) clearPending();
+      });
   };
   window.__navGo = go;
+  document.addEventListener('htmx:config:request', event => {
+    const ctx = event.detail?.ctx;
+    if (!pendingNav || ctx?.target?.id !== 'main') return;
+    const nav = pendingNav;
+    pendingNav = null;
+    ctx.navSeq = nav.seq;
+    const abortReq = () => { try { ctx.request?.abort?.(); } catch {} };
+    if (nav.ac.signal.aborted || nav.seq !== navSeq) {
+      abortReq();
+      event.preventDefault();
+      return;
+    }
+    nav.ac.signal.addEventListener('abort', abortReq, { once: true });
+  });
+  const guardStaleNav = event => {
+    const ctx = event.detail?.ctx;
+    if (ctx?.navSeq && ctx.navSeq !== navSeq) event.preventDefault();
+  };
+  document.addEventListener('htmx:before:response', guardStaleNav);
+  document.addEventListener('htmx:after:request', guardStaleNav);
+  document.addEventListener('htmx:before:swap', guardStaleNav);
   const openSelected = beside => {
     const row = rows()[sel];
     const project = row?.getAttribute('data-nav-project-pick');
@@ -178,7 +235,7 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     event.preventDefault();
     link.closest('[popover]')?.hidePopover?.();
     if (link.closest('#app-popup')) window.hyperPopup?.close?.(true);
-    go(link.getAttribute('href'));
+    go(link.getAttribute('href'), link);
   });
   document.addEventListener('click', event => {
     const toggle = event.target.closest?.('#nav-results [data-nav-edit-toggle]');
