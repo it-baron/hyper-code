@@ -1,0 +1,74 @@
+name: Wingbox Gate
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - aileron/dev
+
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+
+concurrency:
+  group: wingbox-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wingbox-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve base commit
+        id: base
+        shell: bash
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            BASE_SHA="$PR_BASE_SHA"
+          elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            BASE_SHA="$PUSH_BEFORE"
+          elif git rev-parse --verify origin/main >/dev/null 2>&1 && [ "$(git rev-parse origin/main)" != "$(git rev-parse HEAD)" ]; then
+            BASE_SHA="$(git merge-base origin/main HEAD)"
+          else
+            BASE_SHA="$(git rev-parse HEAD~1)"
+          fi
+          echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Run Wingbox PR Check and Quality Gate
+        id: wingbox
+        uses: aileron-tech/wingbox-action@v1
+        with:
+          version: "0.26.1"
+          base: ${{ steps.base.outputs.sha }}
+          comment: "true"
+          quality-gate: "true"
+          gate-checks: "all"
+          gate-fail-on: "error"
+          gate-sarif: "wingbox-gate.sarif"
+
+      - name: Upload Wingbox SARIF artifact
+        if: ${{ always() && hashFiles('wingbox-gate.sarif') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: wingbox-gate-sarif
+          path: wingbox-gate.sarif
+          if-no-files-found: ignore
+
+      - name: Upload SARIF to GitHub Code Scanning
+        if: ${{ always() && hashFiles('wingbox-gate.sarif') != '' }}
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: wingbox-gate.sarif

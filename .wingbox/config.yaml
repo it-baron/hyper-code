@@ -1,0 +1,6 @@
+# Wingbox configuration for it-baron/hyper-code (fork integration branch).
+# Ignored directories (.runtime/, node_modules/, .test-tmp/) are excluded via root .gitignore.
+version: 2
+
+dispatch_roots:
+  - ctx.fns

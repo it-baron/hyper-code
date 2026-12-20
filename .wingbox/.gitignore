@@ -1,0 +1,10 @@
+# Generated Wingbox graph artifacts (keep config.yaml and .gitignore tracked).
+index*
+cache*
+REPORT.md
+map.html
+graph-*
+graph.*
+refresh.*
+*.lock
+*.tmp
