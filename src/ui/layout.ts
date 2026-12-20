@@ -377,7 +377,7 @@ ${opts.headExtra ?? ""}
   ${hideNavigation ? "" : await ctx.fns.dock.render({})}
   ${hideNavigation ? "" : ctx.fns.ui.live({ id: "dock-panel", url: "/dock/panel", topic: "agents", every: 120, tag: "aside", swap: "innerMorph", trigger: "load[document.documentElement.dataset.dockMode==='menu'], dock-panel-load, htmx:after:swap[document.documentElement.dataset.dockMode==='menu'&&detail.ctx.target&&detail.ctx.target.id==='main'] from:document", attrs: 'aria-label="Projects and chats" class="dock-panel"' })}
   ${hideNavigation ? "" : '<div id="dock-panel-resizer" class="dock-panel-resizer" data-dock-resizer role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-controls="dock-panel" aria-valuemin="180" aria-valuemax="480" aria-valuenow="264" tabindex="0"></div>'}
-    <script src="/canvas/canvas.js?v=13" defer></script>
+    <script src="/canvas/canvas.js?v=14" defer></script>
   <!-- This container owns no navigation attributes: live descendants must
        always target themselves, while navigation is handled by the global menu. -->
   <section id="page-view" class="flex min-w-0 flex-1 flex-col bg-base-100">

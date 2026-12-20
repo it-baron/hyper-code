@@ -48,6 +48,7 @@ export default async function (
     queued: boolean;
     queueItemId?: string;
     steered?: boolean;
+    sideAgentId?: string;
 }> {
     const id = String(opts.agentId ?? "");
     const bad = (message: string) => Object.assign(new Error(message), { code: "bad_input" });
@@ -86,6 +87,13 @@ export default async function (
         const enabled = compactMode === "on" ? true : compactMode === "off" ? false : compactMode === "default" ? null : !before.enabled;
         await ctx.fns.agent.setSelfCompaction({ id, enabled });
         return { messageIdx: -1, duplicate: false, sendAt: null, attachments: [], queued: false };
+    }
+    // `/side [question]` and `/btw [question]` branch a hidden side chat on the canvas without touching this transcript.
+    const sideCmd = files.length === 0 ? /^\/(?:side|btw)(?:\s+([\s\S]+))?$/i.exec(text) : null;
+    if (sideCmd) {
+        const question = String(sideCmd[1] ?? "").trim();
+        const out = await ctx.fns.agent.startSide({ id, ...(question ? { question } : {}) });
+        return { messageIdx: -1, duplicate: false, sendAt: null, attachments: [], queued: false, sideAgentId: out.agent.id };
     }
     const context = String(opts.context ?? "").trim();
 

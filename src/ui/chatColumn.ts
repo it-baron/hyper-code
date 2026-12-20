@@ -41,7 +41,7 @@ export default async function (ctx: Context, _session: Session | null, opts: {
             const eventsHtml = activeSleepForView
                 ? await ctx.fns.agent.renderSleepContextHtml({ sleepContext: agent.sleepContext!, events, agentId: id })
                 : await ctx.fns.agent.renderEventsHtml({ events, agentId: id, live: true });
-            return { maxIdx, historyHead, eventsHtml };
+            return { maxIdx, eventCount: events.length, historyHead, eventsHtml };
         })(),
         (async () => {
             // The header — avatar, name, $chatbadge_ / $chatbutton_ parts and the ⋯ panel of $chatcard_ — is chat.header.
@@ -55,10 +55,15 @@ export default async function (ctx: Context, _session: Session | null, opts: {
         markSeen,
     ]);
 
+    const side = agent.meta?.kind === "side" ? agent.scratchpad?.side : null;
+    const sidePrefill = transcript.maxIdx < 0 && transcript.eventCount === 0 && side?.quote
+        ? ctx.fns.agent.formatQuote({ text: String(side.quote), messageId: side.messageId ? String(side.messageId) : undefined })
+        : "";
+
     // header names THIS agent and holds its controls, nothing more.
     return `
 ${chrome.headerHtml}
-<div id="messages" data-agent-id="${esc(id)}" data-inherited-count="${chrome.view?.inheritedCount ?? 0}" style="overflow-anchor:none" class="dot-grid-surface chat-dot-grid flex-1 overflow-y-auto px-3 pt-3 pb-10 space-y-2">${transcript.historyHead}${transcript.eventsHtml}
+<div id="messages" data-agent-id="${esc(id)}" data-inherited-count="${chrome.view?.inheritedCount ?? 0}"${sidePrefill ? ` data-side-prefill="${esc(sidePrefill)}"` : ""} style="overflow-anchor:none" class="dot-grid-surface chat-dot-grid flex-1 overflow-y-auto px-3 pt-3 pb-10 space-y-2">${transcript.historyHead}${transcript.eventsHtml}
 ${agent.sleepContext?.active === true
   ? `<div id="msg-tail" hx-get="/agent/${encodeURIComponent(id)}/events.html?offset=${transcript.maxIdx + 1}&compact=1" hx-trigger="load" hx-target="this" hx-swap="outerHTML"></div>`
   : `<div id="msg-tail" hx-get="/agent/${encodeURIComponent(id)}/events.html?offset=${transcript.maxIdx + 1}" hx-trigger="load" hx-target="this" hx-swap="outerHTML"></div>`}
