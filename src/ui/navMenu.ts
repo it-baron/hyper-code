@@ -199,7 +199,6 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
     if (ctx?.navSeq && ctx.navSeq !== navSeq) event.preventDefault();
   };
   document.addEventListener('htmx:before:response', guardStaleNav);
-  document.addEventListener('htmx:after:request', guardStaleNav);
   document.addEventListener('htmx:before:swap', guardStaleNav);
   const openSelected = beside => {
     const row = rows()[sel];
@@ -258,6 +257,7 @@ export default function (ctx: Context, _session: Session | null, _opts?: {}): st
   // abort the partial swap and fall back cleanly to normal browser navigation.
   document.addEventListener('htmx:after:request', event => {
     const ctx = event.detail?.ctx;
+    if (ctx?.navSeq && ctx.navSeq !== navSeq) { event.preventDefault(); return; }
     const status = ctx?.response?.status || 0;
     if (ctx?.target?.id !== 'main' || ctx.select || ctx.request?.method !== 'GET'
         || ctx.request?.headers?.['HX-History-Restore-Request'] || status < 200 || status >= 400 || status === 204) return;
