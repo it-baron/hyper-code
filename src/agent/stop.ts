@@ -58,7 +58,11 @@ clearQueue?: boolean }) {
 
     agent.samplingAbortController = null;
     agent.abortController = null;
+    agent.steerRequested = false;
     agent.isStreaming = false;
+    if (clearQueue) {
+        await ctx.fns.agent?.clearMessageQueue?.({ agentId: agent.id });
+    }
     // A stop is the person's own action, not a failure: one quiet grey line in the transcript, no red toast
     // and no error badge (renderEventHtml draws type "stopped").
     await ctx.fns.session.appendEventWithHtml({ id: agent.id, type: 'stopped', payload: { clearQueue } });
