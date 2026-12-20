@@ -1,236 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import settingsGet from "./$route__GET";
 import { mkTestCtx } from "../_testCtx.entry";
-
-interface SettingsStatusFixture {
-    readonly openai: { readonly set: boolean };
-    readonly anthropic: { readonly set: boolean };
-    readonly anthropicOAuth: {
-        readonly connected: boolean;
-        readonly expiresAt: number | null;
-        readonly needsReconnect: boolean;
-        readonly loginStatus: "idle" | "pending" | "exchanging" | "failed";
-        readonly error: string | null;
-    };
-    readonly kimi: { readonly set: boolean };
-    readonly groq: { readonly set: boolean };
-    readonly openrouter: { readonly set: boolean };
-    readonly kimiCoding: { readonly loggedIn: boolean; readonly expSec: number | null; readonly loginPending: boolean };
-    readonly codex: { readonly loggedIn: boolean; readonly email: string | null; readonly expSec: number | null; readonly loginPending: boolean };
-}
-
-interface AccountFixture {
-    readonly provider: string;
-    readonly account: string;
-    readonly label: string;
-    readonly model: string;
-    readonly source: "file" | "oauth" | "keychain" | "node";
-    readonly available: boolean;
-    readonly usedPercent: number | null;
-    readonly resetsAt: number | null;
-    readonly planType: string | null;
-    readonly resetCredits: null;
-    readonly parkedAgents: number;
-    readonly needsReconnect: boolean;
-}
-
-interface ButtonOpts {
-    readonly label: string;
-    readonly action?: { readonly href?: string };
-    readonly marks?: { readonly action?: string };
-}
-
-function defaultStatus(overrides?: Partial<SettingsStatusFixture>): SettingsStatusFixture {
-    return {
-        openai: { set: false },
-        anthropic: { set: false },
-        anthropicOAuth: { connected: false, expiresAt: null, needsReconnect: false, loginStatus: "idle", error: null },
-        kimi: { set: false },
-        groq: { set: false },
-        openrouter: { set: false },
-        kimiCoding: { loggedIn: false, expSec: null, loginPending: false },
-        codex: { loggedIn: false, email: null, expSec: null, loginPending: false },
-        ...overrides,
-    };
-}
-
-function escapeHtml(value: unknown): string {
-    return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch] ?? ch));
-}
-
-function makeCtx(opts: {
-    readonly status?: Partial<SettingsStatusFixture>;
-    readonly accounts?: readonly AccountFixture[];
-    readonly listAccountsError?: Error;
-}): Context {
-    const status = defaultStatus(opts.status);
-    const mock = {
-        state: {},
-        fns: {
-            settings: {
-                status: async () => status,
-            },
-            llm: {
-                listAccounts: async () => {
-                    if (opts.listAccountsError) throw opts.listAccountsError;
-                    return [...(opts.accounts ?? [])];
-                },
-            },
-            w: {
-                escape: (o: { text: unknown }) => escapeHtml(o.text),
-                marks: (o: Record<string, string>) => Object.entries(o).map(([k, v]) => `data-${k}="${escapeHtml(v)}"`).join(" "),
-                dot: (o: { state: string; label?: string }) =>
-                    `<span class="w-dot-label"><span class="w-dot" data-state="${escapeHtml(o.state)}"></span><span>${escapeHtml(o.label ?? "")}</span></span>`,
-                heading: (o: { title: string; meta?: string }) =>
-                    `<div class="w-heading"><h2>${escapeHtml(o.title)}</h2>${o.meta ? `<p>${o.meta}</p>` : ""}</div>`,
-                card: (o: { body: string }) => `<div class="w-card">${o.body}</div>`,
-                page: (o: { page: string; title: string; body: string }) =>
-                    `<div data-page="${escapeHtml(o.page)}"><h1>${escapeHtml(o.title)}</h1>${o.body}</div>`,
-                button: (b: ButtonOpts) => {
-                    const action = b.marks?.action ? ` data-action="${b.marks.action}"` : "";
-                    if (b.action?.href) return `<a href="${b.action.href}"${action}>${b.label}</a>`;
-                    return `<button${action}>${b.label}</button>`;
-                },
-            },
-        },
-    };
-    return mock as unknown as Context;
-}
-
-function extractClaudeSection(html: string): string {
-    const marker = "Claude (Claude Code subscription)";
-    const start = html.indexOf(marker);
-    expect(start).toBeGreaterThan(-1);
-    const end = html.indexOf("</section>", start);
-    expect(end).toBeGreaterThan(start);
-    return html.slice(start, end);
-}
-
-describe("GET /settings — Claude subscription section", () => {
-    const req = new Request("http://localhost:3010/settings");
-
-    test("renders not logged in state with link to /llms", async () => {
-        const ctx = makeCtx({});
-        const page = await settingsGet(ctx, null, { req, params: {} });
-        const section = extractClaudeSection(page.main);
-
-        expect(section).toContain("Not logged in");
-        expect(section).not.toContain(">Logged in<");
-        expect(section).toContain('href="/llms"');
-        expect(section).toContain("Connect in LLMs");
-    });
-
-    test("renders logged in state with account and plan label", async () => {
-        const ctx = makeCtx({
-            accounts: [{
-                provider: "claude-code",
-                account: "default",
-                label: "claude-code",
-                model: "claude-code:",
-                source: "keychain",
-                available: true,
-                usedPercent: 18,
-                resetsAt: null,
-                planType: "max",
-                resetCredits: null,
-                parkedAgents: 0,
-                needsReconnect: false,
-            }],
-        });
-        const page = await settingsGet(ctx, null, { req, params: {} });
-        const section = extractClaudeSection(page.main);
-
-        expect(section).toContain("Logged in");
-        expect(section).toContain("main (Max)");
-        expect(section).toContain('href="/llms"');
-        expect(section).toContain("Manage in LLMs");
-    });
-
-    test("renders multiple Claude accounts, marks partial reconnect, and escapes labels", async () => {
-        const ctx = makeCtx({
-            status: {
-                anthropicOAuth: { connected: true, expiresAt: Date.now() + 3600_000, needsReconnect: false, loginStatus: "idle", error: null },
-            },
-            accounts: [
-                {
-                    provider: "claude-code",
-                    account: "default",
-                    label: "claude-code",
-                    model: "claude-code:",
-                    source: "keychain",
-                    available: true,
-                    usedPercent: 10,
-                    resetsAt: null,
-                    planType: "max",
-                    resetCredits: null,
-                    parkedAgents: 0,
-                    needsReconnect: false,
-                },
-                {
-                    provider: "anthropic-oauth",
-                    account: "personal",
-                    label: "<script>Personal</script>",
-                    model: "anthropic-oauth/personal:",
-                    source: "oauth",
-                    available: false,
-                    usedPercent: null,
-                    resetsAt: null,
-                    planType: "pro",
-                    resetCredits: null,
-                    parkedAgents: 0,
-                    needsReconnect: true,
-                },
-            ],
-        });
-        const page = await settingsGet(ctx, null, { req, params: {} });
-        const section = extractClaudeSection(page.main);
-
-        expect(section).toContain("Logged in");
-        expect(section).toContain("2 accounts · main (Max), &lt;script&gt;Personal&lt;/script&gt; (Pro) · reconnect required");
-        expect(section).not.toContain("<script>");
-    });
-
-    test("renders reconnect required when all Claude accounts need reconnect", async () => {
-        const ctx = makeCtx({
-            accounts: [{
-                provider: "anthropic-oauth",
-                account: "default",
-                label: "Claude managed",
-                model: "anthropic-oauth:",
-                source: "oauth",
-                available: false,
-                usedPercent: null,
-                resetsAt: null,
-                planType: "pro",
-                resetCredits: null,
-                parkedAgents: 0,
-                needsReconnect: true,
-            }],
-        });
-        const page = await settingsGet(ctx, null, { req, params: {} });
-        const section = extractClaudeSection(page.main);
-
-        expect(section).toContain("Reconnect required");
-        expect(section).toContain("Claude managed (Pro)");
-        expect(section).not.toContain("Claude managed (Pro) · reconnect required");
-        expect(section).toContain("Manage in LLMs");
-    });
-
-    test("falls back to anthropicOAuth status when listAccounts fails", async () => {
-        const ctx = makeCtx({
-            status: {
-                anthropicOAuth: { connected: true, expiresAt: Date.now() + 600_000, needsReconnect: false, loginStatus: "idle", error: null },
-            },
-            listAccountsError: new Error("inventory unavailable"),
-        });
-        const page = await settingsGet(ctx, null, { req, params: {} });
-        const section = extractClaudeSection(page.main);
-
-        expect(section).toContain("Logged in");
-        expect(section).toMatch(/\d+s left/);
-        expect(section).toContain("Manage in LLMs");
-    });
-});
 
 describe("GET /settings and POST /settings/env", () => {
     test("renders all 5 API key rows with explicit labels, autocomplete=off, hints, and status dots", async () => {
@@ -298,10 +67,8 @@ describe("GET /settings and POST /settings/env", () => {
         // Subscription sections share the same .w-card framing and .w-dot status indicators.
         expect(html).toContain("Kimi coding subscription");
         expect(html).toContain("Codex (ChatGPT subscription)");
-        expect(html).toContain("Claude (Claude Code subscription)");
         expect(html).toContain('data-action="kimi-login"');
         expect(html).toContain('data-action="codex-login"');
-        expect(html).toContain('data-action="claude-manage"');
     });
 
     test("POST /settings/env saves, preserves on empty Save, clears on clear=1, and rejects disallowed keys", async () => {
@@ -397,5 +164,134 @@ describe("GET /settings and POST /settings/env", () => {
         const safeHtml = await safeRes.text();
         expect(safeHtml).toContain('href="https://auth.kimi.com/device"');
         expect(safeHtml).not.toContain("javascript:");
+    });
+});
+
+interface ClaudeAccountFixture {
+    readonly provider: string;
+    readonly account: string;
+    readonly label: string;
+    readonly planType: string | null;
+    readonly needsReconnect: boolean;
+}
+
+interface ClaudeOAuthFixture {
+    readonly connected: boolean;
+    readonly expiresAt: number | null;
+    readonly needsReconnect: boolean;
+    readonly loginStatus: "idle" | "pending" | "exchanging" | "failed";
+    readonly error: string | null;
+}
+
+const idleOAuth: ClaudeOAuthFixture = { connected: false, expiresAt: null, needsReconnect: false, loginStatus: "idle", error: null };
+
+function claudeAccount(over: Partial<ClaudeAccountFixture>): ClaudeAccountFixture {
+    return { provider: "claude-code", account: "default", label: "claude-code", planType: null, needsReconnect: false, ...over };
+}
+
+async function renderClaudeSection(opts: {
+    readonly accounts?: readonly ClaudeAccountFixture[];
+    readonly oauth?: Partial<ClaudeOAuthFixture>;
+    readonly listError?: Error;
+}): Promise<string> {
+    const ctx = await mkTestCtx();
+    const registry = ctx.state.registry.llm;
+    registry.anthropicOAuthStatus = async () => ({ ...idleOAuth, ...opts.oauth });
+    registry.listAccounts = async () => {
+        if (opts.listError) throw opts.listError;
+        return [...(opts.accounts ?? [])];
+    };
+    const res = await ctx.fns.procs.http.dispatch({ url: "/settings" });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const start = html.indexOf("Claude (Claude Code subscription)");
+    expect(start).toBeGreaterThan(-1);
+    const next = html.indexOf('<section class="settings-section"', start);
+    return html.slice(start, next === -1 ? undefined : next);
+}
+
+describe("GET /settings - Claude subscription section", () => {
+    test("renders not logged in state with a link to /llms inside the aligned card framing", async () => {
+        const section = await renderClaudeSection({});
+
+        expect(section).toContain('class="w-card"');
+        expect(section).toContain('class="w-dot" data-state="idle"');
+        expect(section).toContain("Not logged in");
+        expect(section).not.toContain("Logged in</span>");
+        expect(section).toContain('href="/llms"');
+        expect(section).toContain("Connect in LLMs");
+    });
+
+    test("renders logged in state with account and plan label", async () => {
+        const section = await renderClaudeSection({ accounts: [claudeAccount({ planType: "max" })] });
+
+        expect(section).toContain('class="w-dot" data-state="done"');
+        expect(section).toContain("Logged in");
+        expect(section).toContain("main (Max)");
+        expect(section).toContain("Manage in LLMs");
+    });
+
+    test("renders multiple Claude accounts, marks partial reconnect, and escapes labels", async () => {
+        const section = await renderClaudeSection({
+            oauth: { connected: true, expiresAt: Date.now() + 3600_000 },
+            accounts: [
+                claudeAccount({ planType: "max" }),
+                claudeAccount({ provider: "anthropic-oauth", account: "personal", label: "<script>Personal</script>", planType: "pro", needsReconnect: true }),
+            ],
+        });
+
+        expect(section).toContain('data-state="done"');
+        expect(section).toContain("2 accounts · main (Max), &lt;script&gt;Personal&lt;/script&gt; (Pro) · reconnect required");
+        expect(section).not.toContain("<script>Personal");
+    });
+
+    test("renders reconnect required when all Claude accounts need reconnect", async () => {
+        const section = await renderClaudeSection({
+            accounts: [claudeAccount({ provider: "anthropic-oauth", label: "Claude managed", planType: "pro", needsReconnect: true })],
+        });
+
+        expect(section).toContain('data-state="warning"');
+        expect(section).toContain("Reconnect required");
+        expect(section).toContain("Claude managed (Pro)");
+        expect(section).not.toContain("Claude managed (Pro) · reconnect required");
+        expect(section).toContain("Manage in LLMs");
+    });
+
+    test("falls back to anthropicOAuth status when listAccounts fails", async () => {
+        const section = await renderClaudeSection({
+            oauth: { connected: true, expiresAt: Date.now() + 600_000 },
+            listError: new Error("inventory unavailable"),
+        });
+
+        expect(section).toContain("Logged in");
+        expect(section).toMatch(/\d+s left/);
+        expect(section).toContain("Manage in LLMs");
+    });
+
+    test("shows only Login pending, never Not logged in, while the first login is pending", async () => {
+        const section = await renderClaudeSection({ oauth: { loginStatus: "pending" } });
+
+        expect(section).toContain('class="w-dot" data-state="running"');
+        expect(section).toContain("Login pending");
+        expect(section).not.toContain("Not logged in");
+        expect(section).not.toContain("login pending</span>");
+    });
+
+    test("shows login pending beside the existing account when a second account is being added", async () => {
+        const section = await renderClaudeSection({
+            oauth: { loginStatus: "pending" },
+            accounts: [claudeAccount({ planType: "max" })],
+        });
+
+        expect(section).toContain("Logged in");
+        expect(section).toContain("main (Max) · login pending");
+        expect(section).not.toContain("Not logged in");
+    });
+
+    test("renders a failed login as a danger notice with the escaped error", async () => {
+        const section = await renderClaudeSection({ oauth: { loginStatus: "failed", error: "<b>denied</b>" } });
+
+        expect(section).toContain('data-tone="danger"');
+        expect(section).toContain("Login failed: &lt;b&gt;denied&lt;/b&gt;");
     });
 });

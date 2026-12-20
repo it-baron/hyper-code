@@ -14,14 +14,6 @@ type ProviderKeyRow = {
     hint: string;
 };
 
-interface ClaudeAccountSummary {
-    readonly provider: string;
-    readonly account: string;
-    readonly label: string;
-    readonly planType: string | null;
-    readonly needsReconnect: boolean;
-}
-
 /** Handles the HTTP route  GET endpoint. */
 export default async function (ctx: Context, _session: Session | null, _opts: {
         /** Incoming HTTP request. */ req: Request;
@@ -38,41 +30,6 @@ export default async function (ctx: Context, _session: Session | null, _opts: {
 
     const esc = (v: unknown): string => ctx.fns.w.escape({ text: v });
     const code = (text: string): string => `<code class="settings-code">${esc(text)}</code>`;
-
-    const claudeAccounts = listedClaude.filter(
-        (a) => a.provider === "claude-code" || a.provider === "anthropic-oauth",
-    );
-    const claudeConnected = claudeAccounts.length > 0 || s.anthropicOAuth.connected;
-    const claudeNeedsReconnect = claudeAccounts.length > 0
-        ? claudeAccounts.every((a) => a.needsReconnect)
-        : s.anthropicOAuth.needsReconnect;
-    const claudeDotState: "idle" | "warning" | "done" = !claudeConnected
-        ? "idle"
-        : claudeNeedsReconnect
-            ? "warning"
-            : "done";
-    const claudeStatusLabel = !claudeConnected
-        ? "Not logged in"
-        : claudeNeedsReconnect
-            ? "Reconnect required"
-            : "Logged in";
-    const claudeStatusAttr = !claudeConnected
-        ? "disconnected"
-        : claudeNeedsReconnect
-            ? "reconnect"
-            : "connected";
-    const claudeSummary = claudeAccounts.length > 0
-        ? (claudeAccounts.length === 1
-            ? formatClaudeAccount(claudeAccounts[0]!, false)
-            : `${claudeAccounts.length} accounts · ${claudeAccounts.map((a) => formatClaudeAccount(a, !claudeNeedsReconnect)).join(", ")}`)
-        : s.anthropicOAuth.connected
-            ? (s.anthropicOAuth.expiresAt ? expHuman(Math.floor(s.anthropicOAuth.expiresAt / 1000)) : "Claude managed")
-            : s.anthropicOAuth.loginStatus === "pending"
-                ? "login pending"
-                : "";
-    const claudeErrorBox = s.anthropicOAuth.loginStatus === "failed" && s.anthropicOAuth.error
-        ? `<div class="settings-notice" data-tone="danger" role="alert">Login failed: ${esc(s.anthropicOAuth.error)}</div>`
-        : "";
 
     const envRow = (row: ProviderKeyRow): string => {
         const inputId = `env-key-${row.slug}`;
@@ -132,6 +89,32 @@ export default async function (ctx: Context, _session: Session | null, _opts: {
         }
         return "";
     };
+
+    const claudeAccounts = listedClaude.filter(a => a.provider === "claude-code" || a.provider === "anthropic-oauth");
+    const claudeConnected = claudeAccounts.length > 0 || s.anthropicOAuth.connected;
+    const claudePending = s.anthropicOAuth.loginStatus === "pending";
+    const claudeNeedsReconnect = claudeAccounts.length > 0
+        ? claudeAccounts.every(a => a.needsReconnect)
+        : s.anthropicOAuth.needsReconnect;
+    const claudeDot = claudeConnected
+        ? (claudeNeedsReconnect
+            ? { state: "warning" as const, label: "Reconnect required" }
+            : { state: "done" as const, label: "Logged in" })
+        : claudePending
+            ? { state: "running" as const, label: "Login pending" }
+            : { state: "idle" as const, label: "Not logged in" };
+    const claudeAccountsText = claudeAccounts.length === 0
+        ? (s.anthropicOAuth.connected
+            ? (s.anthropicOAuth.expiresAt ? expHuman(Math.floor(s.anthropicOAuth.expiresAt / 1000)) : "Claude managed")
+            : "")
+        : claudeAccounts.length === 1
+            ? formatClaudeAccount(claudeAccounts[0]!, false)
+            : `${claudeAccounts.length} accounts · ${claudeAccounts.map(a => formatClaudeAccount(a, !claudeNeedsReconnect)).join(", ")}`;
+    // The dot already says "Login pending" when nothing is connected; beside an existing account the pending login is added to the summary.
+    const claudeMeta = [claudeAccountsText, claudePending && claudeConnected ? "login pending" : ""].filter(Boolean).join(" · ");
+    const claudeErrorBox = s.anthropicOAuth.loginStatus === "failed" && s.anthropicOAuth.error
+        ? `<div class="settings-notice" data-tone="danger" role="alert">Login failed: ${esc(s.anthropicOAuth.error)}</div>`
+        : "";
 
     const providerRows: ProviderKeyRow[] = [
         { slug: "openai", label: "OpenAI", key: "OPENAI_API_KEY", set: s.openai.set, hint: "openai:gpt-…" },
@@ -202,20 +185,20 @@ export default async function (ctx: Context, _session: Session | null, _opts: {
 </section>`;
 
     const claudeBody = `<div class="settings-sub-row">
-  <div class="settings-sub-status" data-status="${claudeStatusAttr}">
-    ${ctx.fns.w.dot({ state: claudeDotState, label: claudeStatusLabel })}
-    ${claudeSummary ? `<span class="settings-sub-meta">${esc(claudeSummary)}</span>` : ""}
+  <div class="settings-sub-status" data-status="${claudeConnected && !claudeNeedsReconnect ? "connected" : "disconnected"}">
+    ${ctx.fns.w.dot(claudeDot)}
+    ${claudeMeta ? `<span class="settings-sub-meta">${esc(claudeMeta)}</span>` : ""}
   </div>
   <div class="settings-sub-actions">
     ${ctx.fns.w.button({ label: claudeConnected ? "Manage in LLMs" : "Connect in LLMs", action: { href: "/llms" }, marks: { action: "claude-manage" } })}
   </div>
 </div>
-<p class="settings-sub-note">Uses your Claude Pro or Max subscription via ${code("claude")} CLI credentials (Keychain) or managed Anthropic OAuth. Agents use ${code("claude-code:")} or ${code("anthropic-oauth:")} model prefixes — no per-token API billing. Note: ${code("anthropic:")} models still need an Anthropic API key above. Manage accounts and quotas on <a href="/llms" class="w-link">LLMs</a>.</p>`;
+<p class="settings-sub-note">Uses your Claude Pro or Max subscription through ${code("claude")} CLI credentials (Keychain) or managed Anthropic OAuth. Agents use the ${code("claude-code:")} or ${code("anthropic-oauth:")} model prefix — no per-token API billing. Note: ${code("anthropic:")} models still need an ${code("ANTHROPIC_API_KEY")} above.</p>`;
 
     const claudeSection = `<section class="settings-section">
   ${ctx.fns.w.heading({
       title: "Claude (Claude Code subscription)",
-      meta: `Prefixes ${code("claude-code:…")} / ${code("anthropic-oauth:…")}.`,
+      meta: `Prefix ${code("claude-code:…")} / ${code("anthropic-oauth:…")} · accounts are managed on the LLMs page.`,
   })}
   ${ctx.fns.w.card({ flush: true, body: claudeBody })}
   ${claudeErrorBox}
@@ -233,6 +216,8 @@ ${claudeSection}
     });
     return { title: "settings", main };
 }
+
+type ClaudeAccountSummary = Awaited<ReturnType<Context["fns"]["llm"]["listAccounts"]>>[number];
 
 function claudePlanName(plan: string): string {
     const p = plan.toLowerCase();
